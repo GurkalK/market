@@ -35,10 +35,29 @@ const YOLLAR = {
     if (!kelime || !Array.isArray(b.depolar)) throw hata400('Arama bilgisi eksik');
     const k = konum(b);
     const al = pages => upstream('search', { keywords: kelime, pages, size: 50, ...k, depots: b.depolar });
-    let content = (await al(0)).content || [];
-    if (content.length === 50) {
-      try { content = content.concat((await al(1)).content || []); } catch (e) {}
+    const dene = pages => al(pages).catch(() => al(pages)); // hata olursa bir kez daha dene
+
+    // Sonuç bitene kadar tüm sayfaları çek (4'erli gruplar halinde).
+    const urunler = new Map();
+    const ekle = liste => {
+      const once = urunler.size;
+      liste.forEach(u => urunler.set(u.id || u.title, u));
+      return urunler.size > once;
+    };
+    const ilk = (await dene(0)).content || [];
+    ekle(ilk);
+    let devam = ilk.length === 50;
+    const bitis = Date.now() + 60000; // telefon 90 sn sonra vazgeçiyor
+    for (let s = 1; devam && Date.now() < bitis; s += 4) {
+      const grup = await Promise.allSettled([s, s + 1, s + 2, s + 3].map(dene));
+      for (const g of grup) {
+        const liste = g.status === 'fulfilled' ? g.value.content || [] : [];
+        // eksik, boş, hatalı veya hep tekrar eden sayfa: son sayfa
+        if (!ekle(liste) || liste.length < 50) devam = false;
+      }
     }
+    const content = [...urunler.values()];
+    console.log(`"${kelime}": ${content.length} ürün`);
     return { content };
   }
 };
